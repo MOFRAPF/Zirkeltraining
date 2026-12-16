@@ -274,6 +274,7 @@ function cues(p,rem){
   if(p.t==='ch'&&S.wm==='chEnd')at(4,'w',()=>play('w'));
   if(S.bp&&(p.t==='ch'||p.t==='prep'))for(const s of[3,2,1])at(s,'b'+s,()=>beep());
   if(S.bp&&(p.t==='ch'||p.t==='prep'))at(.12,'b0',()=>beep(2100,.45));
+  if(p.t==='ex'&&p.n<S.n)at(.12,'bx',()=>beep(1100,.35));
 }
 function tick(){if(!running||paused)return;const now=performance.now();let p=plan[idx];if(!p)return;let rem=end-now;
   cues(p,rem);
