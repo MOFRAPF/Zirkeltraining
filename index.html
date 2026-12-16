@@ -98,7 +98,7 @@ body.run main{opacity:.45;pointer-events:none}
           <option value="chEnd">4 s vor Ende des Wechsels</option>
         </select>
       </label>
-      <label class="f">Lautstärke der Ansagen <span id="volv"></span><input id="vol" type="range" min="100" max="400" step="25"></label>
+      <label class="f">Lautstärke der Ansagen <span id="volv"></span><input id="vol" type="range" min="100" max="600" step="25"></label>
     </div>
     <label class="chk"><input id="bp" type="checkbox"> Pieptöne 3-2-1 vor jeder Übung</label>
     <div id="sum"></div>
@@ -125,7 +125,7 @@ body.run main{opacity:.45;pointer-events:none}
       <li>Hier auf <b>Eine Aufnahme mit allen Ansagen laden</b> oder bei einer einzelnen Ansage auf <b>Datei</b> tippen und die Aufnahme wählen.</li>
     </ol>
     <p class="note" id="micNote"></p>
-    <p class="note">Die Aufnahmen bleiben nur in diesem Browser auf diesem Gerät gespeichert. Musik aus Spotify, Apple Music usw. läuft weiter, solange alle Ansagen eigene Aufnahmen sind; die Computerstimme kann die Musik unterbrechen. Deine Aufnahmen werden automatisch auf volle Lautstärke gebracht; mit dem Regler „Lautstärke der Ansagen“ kannst du sie zusätzlich verstärken. Am iPhone den Stummschalter ausschalten, sonst bleiben die Ansagen eventuell stumm. Falls das Display trotzdem ausgeht: Einstellungen, Anzeige &amp; Helligkeit, Automatische Sperre auf „Nie“.</p>
+    <p class="note">Die Aufnahmen bleiben nur in diesem Browser auf diesem Gerät gespeichert. Musik aus Spotify, Apple Music usw. läuft weiter, solange alle Ansagen eigene Aufnahmen sind; die Computerstimme kann die Musik unterbrechen. Deine Aufnahmen werden automatisch auf volle Lautstärke gebracht; mit dem Regler „Lautstärke der Ansagen“ (gilt auch für die Pieptöne) kannst du sie bis 600 % verstärken. Am iPhone den Stummschalter ausschalten, sonst bleiben die Ansagen eventuell stumm. Falls das Display trotzdem ausgeht: Einstellungen, Anzeige &amp; Helligkeit, Automatische Sperre auf „Nie“.</p>
   </section>
 </div></main>
 
@@ -134,8 +134,9 @@ body.run main{opacity:.45;pointer-events:none}
 <script>
 {
 const $=id=>document.getElementById(id);
-const S={n:10,ex:50,ch:20,pre:5,wm:'start',bp:false,duck:true,vol:250};
+const S={n:10,ex:50,ch:20,pre:5,wm:'start',bp:true,duck:true,vol:400};
 try{Object.assign(S,JSON.parse(localStorage.getItem('zt-set')||'{}'))}catch(e){}
+if(!S.v2){S.v2=1;if(S.vol<400)S.vol=400;S.bp=true}
 const saveS=()=>{try{localStorage.setItem('zt-set',JSON.stringify(S))}catch(e){}};
 
 /* ---------- storage (IndexedDB with memory fallback) ---------- */
@@ -164,7 +165,13 @@ function say(t){try{speechSynthesis.cancel();const u=new SpeechSynthesisUtteranc
 let cur=null,relT=null,comp=null;
 const peaks=new WeakMap();
 function chain(b){
-  if(!comp){comp=ctx.createDynamicsCompressor();comp.threshold.value=-14;comp.knee.value=6;comp.ratio.value=12;comp.attack.value=.003;comp.release.value=.15;comp.connect(ctx.destination)}
+  if(!comp){/* bus: high-pass (cuts rumble that music masks) -> presence boost -> heavy compressor -> make-up gain -> brickwall limiter */
+    const hp=ctx.createBiquadFilter();hp.type='highpass';hp.frequency.value=160;
+    const pr=ctx.createBiquadFilter();pr.type='peaking';pr.frequency.value=3000;pr.Q.value=.9;pr.gain.value=7;
+    const c1=ctx.createDynamicsCompressor();c1.threshold.value=-30;c1.knee.value=8;c1.ratio.value=8;c1.attack.value=.002;c1.release.value=.12;
+    const mk=ctx.createGain();mk.gain.value=3.2;
+    const lim=ctx.createDynamicsCompressor();lim.threshold.value=-1.5;lim.knee.value=0;lim.ratio.value=20;lim.attack.value=.001;lim.release.value=.08;
+    hp.connect(pr).connect(c1).connect(mk).connect(lim).connect(ctx.destination);comp=hp}
   let p=peaks.get(b);if(p===undefined){p=0;const d=b.getChannelData(0);for(let i=0;i<d.length;i++){const a=Math.abs(d[i]);if(a>p)p=a}peaks.set(b,p)}
   const g=ctx.createGain();g.gain.value=Math.min(12,.95/Math.max(p,.01))*S.vol/100;g.connect(comp);return g}
 function play(k){
@@ -172,7 +179,8 @@ function play(k){
   if(b&&ctx){try{if(cur){cur.onended=null;cur.stop()}}catch(e){}const s=ctx.createBufferSource();s.buffer=b;s.connect(chain(b));s.onended=()=>{if(cur===s)cur=null};s.start();cur=s;return}
   say(textOf(k));
 }
-function beep(f=880,d=.12){if(!ctx)return;const o=ctx.createOscillator(),g=ctx.createGain();o.frequency.value=f;g.gain.setValueAtTime(.0001,ctx.currentTime);g.gain.exponentialRampToValueAtTime(.5,ctx.currentTime+.01);g.gain.exponentialRampToValueAtTime(.0001,ctx.currentTime+d);o.connect(g).connect(ctx.destination);o.start();o.stop(ctx.currentTime+d+.02)}
+function beep(f=1600,d=.18){if(!ctx)return;if(!comp)chain(ctx.createBuffer(1,1,22050));const t=ctx.currentTime,g=ctx.createGain();g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(S.vol/400,t+.005);g.gain.setValueAtTime(S.vol/400,t+d-.03);g.gain.exponentialRampToValueAtTime(.0001,t+d);g.connect(comp);
+  for(const [ff,ty] of [[f,'square'],[f*1.5,'triangle']]){const o=ctx.createOscillator();o.type=ty;o.frequency.value=ff;o.connect(g);o.start(t);o.stop(t+d+.02)}}
 
 /* ---------- announcements ---------- */
 const textOf=k=>k==='w'?'Achtung, Wechsel in 3 Sekunden':k==='end'?'Training beendet':'Übung '+k.slice(1);
@@ -265,6 +273,7 @@ function cues(p,rem){
   if(p.t==='ex'&&S.wm==='exEnd'&&p.n<S.n)at(4,'w',()=>play('w'));
   if(p.t==='ch'&&S.wm==='chEnd')at(4,'w',()=>play('w'));
   if(S.bp&&(p.t==='ch'||p.t==='prep'))for(const s of[3,2,1])at(s,'b'+s,()=>beep());
+  if(S.bp&&(p.t==='ch'||p.t==='prep'))at(.12,'b0',()=>beep(2100,.45));
 }
 function tick(){if(!running||paused)return;const now=performance.now();let p=plan[idx];if(!p)return;let rem=end-now;
   cues(p,rem);
@@ -299,7 +308,7 @@ $('prev').addEventListener('click',()=>{unlock();if(running&&!paused&&plan[idx]&
 /* ---------- settings ---------- */
 const clamp=(v,a,b,d)=>{v=parseInt(v,10);return isNaN(v)?d:Math.min(b,Math.max(a,v))};
 for(const k of['n','ex','ch','pre'])$(k).value=S[k];$('wm').value=S.wm;$('bp').checked=S.bp;$('vol').value=S.vol;$('volv').textContent=S.vol+' %';
-function readS(){S.n=clamp($('n').value,1,40,10);S.ex=clamp($('ex').value,5,900,50);S.ch=clamp($('ch').value,3,600,20);S.pre=clamp($('pre').value,0,60,5);S.wm=$('wm').value;S.bp=$('bp').checked;S.vol=clamp($('vol').value,100,400,250);$('volv').textContent=S.vol+' %';saveS();if(!running)idle();renderList()}
+function readS(){S.n=clamp($('n').value,1,40,10);S.ex=clamp($('ex').value,5,900,50);S.ch=clamp($('ch').value,3,600,20);S.pre=clamp($('pre').value,0,60,5);S.wm=$('wm').value;S.bp=$('bp').checked;S.vol=clamp($('vol').value,100,600,400);$('volv').textContent=S.vol+' %';saveS();if(!running)idle();renderList()}
 document.querySelector('main').addEventListener('change',e=>{if(e.target.closest('.card')&&['n','ex','ch','pre','wm','bp','vol'].includes(e.target.id))readS()});
 for(const k of['n','ex','ch','pre'])$(k).addEventListener('blur',()=>{$(k).value=S[k]});
 
