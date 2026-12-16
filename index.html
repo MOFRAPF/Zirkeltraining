@@ -44,6 +44,7 @@ section.card{background:var(--card);border:1px solid var(--line);border-radius:1
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:14px}
 label.f{display:grid;gap:4px;font-weight:600;font-size:15px}
 label.f span{font-weight:400;color:var(--mute);font-size:14px}
+input[type=range]{width:100%;min-height:44px;accent-color:var(--acc)}
 input[type=number],select{font-size:16px;min-height:46px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);width:100%}
 .chk{display:flex;gap:10px;align-items:center;margin-top:14px;font-size:15px}
 .chk input{width:22px;height:22px;accent-color:var(--acc)}
@@ -97,6 +98,7 @@ body.run main{opacity:.45;pointer-events:none}
           <option value="chEnd">4 s vor Ende des Wechsels</option>
         </select>
       </label>
+      <label class="f">Lautstärke der Ansagen <span id="volv"></span><input id="vol" type="range" min="100" max="400" step="25"></label>
     </div>
     <label class="chk"><input id="bp" type="checkbox"> Pieptöne 3-2-1 vor jeder Übung</label>
     <label class="chk"><input id="duck" type="checkbox"> Musik anderer Apps während der Ansagen leiser stellen</label>
@@ -124,7 +126,7 @@ body.run main{opacity:.45;pointer-events:none}
       <li>Hier auf <b>Eine Aufnahme mit allen Ansagen laden</b> oder bei einer einzelnen Ansage auf <b>Datei</b> tippen und die Aufnahme wählen.</li>
     </ol>
     <p class="note" id="micNote"></p>
-    <p class="note">Die Aufnahmen bleiben nur in diesem Browser auf diesem Gerät gespeichert. Musik aus Spotify, Apple Music usw. läuft weiter und wird während jeder Ansage kurz leiser (iPhone mit iOS 17 oder neuer). Am iPhone den Stummschalter ausschalten, sonst bleiben die Ansagen eventuell stumm. Falls das Display trotzdem ausgeht: Einstellungen, Anzeige &amp; Helligkeit, Automatische Sperre auf „Nie“.</p>
+    <p class="note">Die Aufnahmen bleiben nur in diesem Browser auf diesem Gerät gespeichert. Musik aus Spotify, Apple Music usw. läuft weiter. Deine Aufnahmen werden automatisch auf volle Lautstärke gebracht; mit dem Regler „Lautstärke der Ansagen“ kannst du sie zusätzlich verstärken. Am iPhone den Stummschalter ausschalten, sonst bleiben die Ansagen eventuell stumm. Falls das Display trotzdem ausgeht: Einstellungen, Anzeige &amp; Helligkeit, Automatische Sperre auf „Nie“.</p>
   </section>
 </div></main>
 
@@ -133,7 +135,7 @@ body.run main{opacity:.45;pointer-events:none}
 <script>
 {
 const $=id=>document.getElementById(id);
-const S={n:10,ex:50,ch:20,pre:5,wm:'start',bp:false,duck:true};
+const S={n:10,ex:50,ch:20,pre:5,wm:'start',bp:false,duck:true,vol:250};
 try{Object.assign(S,JSON.parse(localStorage.getItem('zt-set')||'{}'))}catch(e){}
 const saveS=()=>{try{localStorage.setItem('zt-set',JSON.stringify(S))}catch(e){}};
 
@@ -160,10 +162,18 @@ let voice=null;
 function pickVoice(){try{const v=speechSynthesis.getVoices().filter(v=>/^de/i.test(v.lang));voice=v.find(x=>/Anna|Helena|Markus|Google/i.test(x.name))||v[0]||null}catch(e){}}
 if('speechSynthesis' in window){pickVoice();speechSynthesis.onvoiceschanged=pickVoice}
 function say(t){try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='de-DE';if(voice)u.voice=voice;u.rate=1.02;speechSynthesis.speak(u)}catch(e){}}
-let cur=null,relT=null;
+let cur=null,relT=null,comp=null;
+const peaks=new WeakMap();
+function chain(b){
+  if(!comp){comp=ctx.createDynamicsCompressor();comp.threshold.value=-14;comp.knee.value=6;comp.ratio.value=12;comp.attack.value=.003;comp.release.value=.15;comp.connect(ctx.destination)}
+  let p=peaks.get(b);if(p===undefined){p=0;const d=b.getChannelData(0);for(let i=0;i<d.length;i++){const a=Math.abs(d[i]);if(a>p)p=a}peaks.set(b,p)}
+  const g=ctx.createGain();g.gain.value=Math.min(12,.95/Math.max(p,.01))*S.vol/100;g.connect(comp);return g}
+/* iOS lets web pages lower other apps' music only while the system speech synthesizer is active,
+   so an almost silent utterance runs alongside each recorded announcement. */
+function duck(k,d){try{if(!('speechSynthesis' in window))return;speechSynthesis.cancel();const w=textOf(k).split(' ');let t=textOf(k);while(t.split(' ').length<d*2.6)t+=', '+w.join(' ');const u=new SpeechSynthesisUtterance(t);u.lang='de-DE';if(voice)u.voice=voice;u.volume=0.001;u.rate=1;speechSynthesis.speak(u);clearTimeout(relT);relT=setTimeout(()=>{try{speechSynthesis.cancel()}catch(e){}},d*1000+150)}catch(e){}}
 function play(k){
   const b=bufs.get(k);
-  if(b&&ctx){try{if(cur){cur.onended=null;cur.stop()}}catch(e){}clearTimeout(relT);if(S.duck)sess('transient');const s=ctx.createBufferSource();s.buffer=b;s.connect(ctx.destination);s.onended=()=>{if(cur===s){cur=null;relT=setTimeout(()=>sess('ambient'),250)}};s.start();cur=s;return}
+  if(b&&ctx){try{if(cur){cur.onended=null;cur.stop()}}catch(e){}clearTimeout(relT);if(S.duck)duck(k,b.duration);const s=ctx.createBufferSource();s.buffer=b;s.connect(chain(b));s.onended=()=>{if(cur===s)cur=null};s.start();cur=s;return}
   say(textOf(k));
 }
 function beep(f=880,d=.12){if(!ctx)return;const o=ctx.createOscillator(),g=ctx.createGain();o.frequency.value=f;g.gain.setValueAtTime(.0001,ctx.currentTime);g.gain.exponentialRampToValueAtTime(.5,ctx.currentTime+.01);g.gain.exponentialRampToValueAtTime(.0001,ctx.currentTime+d);o.connect(g).connect(ctx.destination);o.start();o.stop(ctx.currentTime+d+.02)}
@@ -292,9 +302,9 @@ $('prev').addEventListener('click',()=>{unlock();if(running&&!paused&&plan[idx]&
 
 /* ---------- settings ---------- */
 const clamp=(v,a,b,d)=>{v=parseInt(v,10);return isNaN(v)?d:Math.min(b,Math.max(a,v))};
-for(const k of['n','ex','ch','pre'])$(k).value=S[k];$('wm').value=S.wm;$('bp').checked=S.bp;$('duck').checked=S.duck;
-function readS(){S.n=clamp($('n').value,1,40,10);S.ex=clamp($('ex').value,5,900,50);S.ch=clamp($('ch').value,3,600,20);S.pre=clamp($('pre').value,0,60,5);S.wm=$('wm').value;S.bp=$('bp').checked;S.duck=$('duck').checked;saveS();if(!running)idle();renderList()}
-document.querySelector('main').addEventListener('change',e=>{if(e.target.closest('.card')&&['n','ex','ch','pre','wm','bp','duck'].includes(e.target.id))readS()});
+for(const k of['n','ex','ch','pre'])$(k).value=S[k];$('wm').value=S.wm;$('bp').checked=S.bp;$('vol').value=S.vol;$('volv').textContent=S.vol+' %';$('duck').checked=S.duck;
+function readS(){S.n=clamp($('n').value,1,40,10);S.ex=clamp($('ex').value,5,900,50);S.ch=clamp($('ch').value,3,600,20);S.pre=clamp($('pre').value,0,60,5);S.wm=$('wm').value;S.bp=$('bp').checked;S.vol=clamp($('vol').value,100,400,250);$('volv').textContent=S.vol+' %';S.duck=$('duck').checked;saveS();if(!running)idle();renderList()}
+document.querySelector('main').addEventListener('change',e=>{if(e.target.closest('.card')&&['n','ex','ch','pre','wm','bp','duck','vol'].includes(e.target.id))readS()});
 for(const k of['n','ex','ch','pre'])$(k).addEventListener('blur',()=>{$(k).value=S[k]});
 
 idle();renderList();loadSaved();
